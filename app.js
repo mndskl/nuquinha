@@ -349,18 +349,46 @@ const AudioFX = {
 /* ---------------- Palco horizontal sempre ---------------- */
 const stage = $("stage");
 let stageRotated = false, stageScale = 1;
+let stageCenter = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+let lastFit = null; // {w, h, rotated} do último ajuste aplicado
 function fitStage() {
-  const w = window.innerWidth, h = window.innerHeight;
-  stageRotated = h > w;
-  stageScale = stageRotated ? Math.min(w / 720, h / 1280) : Math.min(w / 1280, h / 720);
-  stage.style.transform = "translate(-50%,-50%) rotate(" + (stageRotated ? 90 : 0) + "deg) scale(" + stageScale + ")";
+  const vv = window.visualViewport;
+  const w = vv ? vv.width : window.innerWidth;
+  let h = vv ? vv.height : window.innerHeight;
+  const rotated = h > w;
+  // Barra do navegador aparecendo/sumindo muda só a altura: mantém a menor
+  // altura já vista pra mesma largura/orientação, pro palco não pular nem
+  // deslizar. Mudou a largura ou girou o aparelho, reajusta de verdade.
+  if (lastFit && rotated === lastFit.rotated && Math.abs(w - lastFit.w) <= 2) {
+    h = Math.min(h, lastFit.h);
+  }
+  stageRotated = rotated;
+  // Palco 1280×720 estendido ao máximo que cabe, sem distorcer, centrado.
+  stageScale = rotated ? Math.min(w / 720, h / 1280) : Math.min(w / 1280, h / 720);
+  stage.style.transform = "translate(-50%,-50%) rotate(" + (rotated ? 90 : 0) + "deg) scale(" + stageScale + ")";
+  const rect = stage.getBoundingClientRect();
+  stageCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  lastFit = { w, h, rotated };
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 }
 window.addEventListener("resize", fitStage);
-window.addEventListener("orientationchange", () => setTimeout(fitStage, 60));
+if (window.visualViewport) window.visualViewport.addEventListener("resize", fitStage);
+window.addEventListener("orientationchange", () => {
+  lastFit = null; fitStage();
+  setTimeout(() => { lastFit = null; fitStage(); }, 80);
+  setTimeout(() => { lastFit = null; fitStage(); }, 350);
+});
+window.addEventListener("scroll", () => window.scrollTo(0, 0), { passive: true });
+// Página fixa de verdade: arrastar o dedo nunca rola a página (nem
+// pull-to-refresh). Só a lista da loja e os campos de texto escapam.
+document.addEventListener("touchmove", (e) => {
+  if (e.target.closest && e.target.closest("#shop-grid, input, textarea")) return;
+  e.preventDefault();
+}, { passive: false });
+document.addEventListener("gesturestart", (e) => e.preventDefault());
 fitStage();
 function toStage(clientX, clientY) {
-  const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
-  const dx = clientX - cx, dy = clientY - cy;
+  const dx = clientX - stageCenter.x, dy = clientY - stageCenter.y;
   if (!stageRotated) return { x: 640 + dx / stageScale, y: 360 + dy / stageScale };
   return { x: 640 + dy / stageScale, y: 360 - dx / stageScale };
 }
@@ -1512,6 +1540,21 @@ function aimAtPoint(pt) {
   const dx = pt.x - cb.x, dy = pt.y - cb.y;
   if (Math.hypot(dx, dy) > 12) G.aim = Math.atan2(dy, dx);
 }
+// Mira no celular é RELATIVA: tocar na tela NÃO muda a mira (nada de pular
+// pra direção do toque). Só o MOVIMENTO do dedo gira o taco, como se ela
+// estivesse girando o dedo ao redor da bola branca: vale a componente do
+// arrasto perpendicular ao raio bola->dedo, dividida por uma alavanca
+// limitada (300–480px) pra sensibilidade ser parecida tocando perto ou
+// longe da branca — arrasto curto = ajuste fino, arrasto longo = giro
+// grande, e levantar/tocar de novo continua de onde a mira estava.
+function aimDeltaFromDrag(prevPt, pt, cb) {
+  const rx = prevPt.x - cb.x, ry = prevPt.y - cb.y;
+  const r = Math.hypot(rx, ry);
+  if (r < 1) return 0;
+  const dx = pt.x - prevPt.x, dy = pt.y - prevPt.y;
+  const tangential = (rx * dy - ry * dx) / r; // movimento "ao redor" da branca
+  return tangential / clamp(r, 300, 480);
+}
 function placeCueBall(pt) {
   const cb = cueBall();
   const nx = clamp(pt.x, PX0 + BALL_R, PX1 - BALL_R);
@@ -1528,6 +1571,8 @@ function confirmPlacement() {
 
 let dragMode = null; // "aim" | "power" | "pull" | "place" | "spin"
 let dragStart = null;
+let dragLast = null;      // último ponto do dedo (mira relativa no celular)
+let dragPointerId = null; // dedo que está mirando (ignora outros toques)
 
 // Força da puxada no computador, a partir do DESLOCAMENTO do mouse desde o
 // clique (não da posição absoluta): clicar em qualquer lugar da tela e
@@ -1545,22 +1590,26 @@ stage.addEventListener("pointerdown", (e) => {
   if ($("screen-game").classList.contains("hidden")) return;
   if (e.target.closest("button, input, #overlay, #emoji-row")) return;
   const touch = e.pointerType === "touch";
-  if (e.target.closest("#spin-ball")) { dragMode = "spin"; setSpinFromEvent(e); return; }
+  if (e.target.closest("#spin-ball")) { dragMode = "spin"; dragPointerId = e.pointerId; setSpinFromEvent(e); return; }
   if (!myTurn()) return;
   const pt = canvasPoint(e.clientX, e.clientY);
-  if (G.placing) { dragMode = "place"; placeCueBall(pt); return; }
+  if (G.placing) { dragMode = "place"; dragPointerId = e.pointerId; placeCueBall(pt); return; }
   if (e.target.closest("#power-bar")) {
     if (!touch && !IS_TOUCH) return;
-    dragMode = "power"; setPowerFromEvent(e); return;
+    dragMode = "power"; dragPointerId = e.pointerId; setPowerFromEvent(e); return;
   }
   try { stage.setPointerCapture(e.pointerId); } catch (err) { /* sem captura, segue normal */ }
   if (touch) {
-    // Celular: tocar/arrastar em qualquer área gira a mira.
-    dragMode = "aim"; aimAtPoint(pt);
+    // Celular: tocar NÃO muda a mira; só arrastar gira, a partir de onde
+    // ela já estava (ver aimDeltaFromDrag). Segundo dedo na mesa é
+    // ignorado pra mira não pular; na barra de força ele assume a tacada.
+    if (dragMode === "aim") return;
+    dragMode = "aim"; dragLast = pt; dragPointerId = e.pointerId;
   } else {
     // Computador: clicar em QUALQUER lugar e arrastar puxa o taco.
     // A mira fica travada onde estava (o clique não muda a mira).
     dragMode = "pull";
+    dragPointerId = e.pointerId;
     dragStart = { pt, aim: G.aim };
     G.pull = 0; G.power = 0; updatePowerUI();
     e.preventDefault();
@@ -1574,8 +1623,13 @@ stage.addEventListener("pointermove", (e) => {
     }
     return;
   }
+  if (e.pointerId !== dragPointerId) return; // outro dedo/mouse não interfere
   const pt = canvasPoint(e.clientX, e.clientY);
-  if (dragMode === "aim") aimAtPoint(pt);
+  if (dragMode === "aim") {
+    const cb = cueBall();
+    if (cb && dragLast) G.aim += aimDeltaFromDrag(dragLast, pt, cb);
+    dragLast = pt;
+  }
   else if (dragMode === "place") placeCueBall(pt);
   else if (dragMode === "power") setPowerFromEvent(e);
   else if (dragMode === "spin") setSpinFromEvent(e);
@@ -1587,8 +1641,9 @@ stage.addEventListener("pointermove", (e) => {
 });
 function endDrag(e, cancelled) {
   if (!dragMode) return;
+  if (e.pointerId !== dragPointerId) return; // soltar outro dedo não encerra
   const mode = dragMode;
-  dragMode = null; dragStart = null;
+  dragMode = null; dragStart = null; dragLast = null; dragPointerId = null;
   if (cancelled) { G.power = 0; G.pull = 0; updatePowerUI(); return; }
   if (mode === "place") { confirmPlacement(); return; }
   if (!myTurn()) { G.power = 0; G.pull = 0; updatePowerUI(); return; }
