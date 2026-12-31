@@ -12,30 +12,45 @@
 <div id="stage">
   <!-- MENU -->
   <section id="screen-menu" class="screen">
-    <div class="menu-card">
-      <h1 class="title">Nuquinha</h1>
+    <div class="menu-left">
+      <h1 class="title">🎱 Nuquinha</h1>
       <p class="subtitle">8 Ball Pool who? Agora temos a nossa própria nuquinha!</p>
+      <div class="pill-row">
+        <span class="pill" id="pill-coins">🪙 <b class="pill-coins-value">0 moedas</b></span>
+        <span class="pill pill-rank" id="pill-rank">💎 Sem ranking</span>
+        <span class="pill" id="pill-cue">Taco Macaxeira</span>
+        <span class="pill" id="pill-record">0V · 0D</span>
+      </div>
+      <p class="who-label">Quem está jogando?</p>
       <div class="player-row">
-        <button id="btn-amanda" class="player-btn" type="button"></button>
-        <button id="btn-giovanna" class="player-btn" type="button"></button>
+        <button id="btn-amanda" class="player-btn" type="button">Eu sou Amanda</button>
+        <button id="btn-giovanna" class="player-btn" type="button">Eu sou Giovanna</button>
       </div>
-      <p id="menu-hint" class="menu-hint">Toque no seu nome para começar</p>
-      <div class="menu-actions">
-        <button id="btn-create" class="btn btn-primary" type="button" disabled>Criar sala para jogar juntinhas</button>
-        <div class="join-row">
-          <input id="join-code" maxlength="6" placeholder="CÓDIGO" autocomplete="off" autocapitalize="characters" spellcheck="false">
-          <button id="btn-join" class="btn" type="button" disabled>Entrar na sala</button>
-        </div>
-        <button id="btn-train" class="btn" type="button" disabled>Treinar contra o computador</button>
-        <button id="btn-shop" class="btn" type="button" disabled>Loja de tacos</button>
-      </div>
-      <p id="menu-status" class="status"></p>
+      <p id="menu-hint" class="menu-hint">Toque no seu nome para começar.</p>
       <p id="sync-status" class="sync-status"></p>
       <button id="btn-lock" class="btn btn-small hidden" type="button">Trocar de jogadora 🔒</button>
     </div>
-    <button id="btn-mute-menu" class="icon-btn corner" type="button" aria-label="Som">🔊</button>
+    <div class="menu-right">
+      <button id="btn-create" class="btn btn-primary btn-create" type="button" disabled>
+        <span class="btn-main">💌 Criar sala para jogar juntinhas</span>
+        <span class="btn-sub">Você recebe um código para passar para a sua mulher.</span>
+      </button>
+      <div class="join-row">
+        <input id="join-code" maxlength="6" placeholder="CÓDIGO DA SALA" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button id="btn-join" class="btn" type="button" disabled>Entrar</button>
+      </div>
+      <button id="btn-train" class="btn btn-train" type="button" disabled>
+        <span class="btn-main">🤖 Treinar contra o computador</span>
+        <span class="btn-sub">Vença partidas, junte moedas e evolua seus tacos.</span>
+      </button>
+      <div class="shop-row">
+        <button id="btn-shop" class="btn btn-shop" type="button" disabled>🎱 Loja de tacos</button>
+        <button id="btn-mute-menu" class="btn btn-sound" type="button" aria-label="Som">🔊 Som</button>
+      </div>
+      <p id="menu-status" class="status"></p>
+      <p id="menu-device-hint" class="device-hint hidden">🖥️ No computador: move o mouse para mirar, clique e puxe o taco para trás e solte para tacar.</p>
+    </div>
   </section>
-
 
   <!-- PIN -->
   <section id="screen-pin" class="screen hidden">

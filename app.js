@@ -497,23 +497,26 @@ function drawCueArt(ctx, cue, x, y, len, thick) {
 }
 
 /* ---------------- Menu e loja ---------------- */
-function playerBtnHTML(name) {
-  const p = store.profiles[name], r = rankOf(p.wins);
-  return '<span class="p-name">Eu sou ' + name + (me === name ? " ✓" : "") + "</span>" +
-    '<span class="p-rank"><span class="rank-gem" style="background:' + r.color + '"></span>' + r.name + " · " + p.wins + (p.wins === 1 ? " vitória" : " vitórias") + "</span>" +
-    '<span class="p-stats">🪙 ' + p.coins + " moedas · taco " + cueById(p.cue).name + "</span>";
-}
 function renderMenu() {
   for (const name of PLAYERS) {
     const btn = $(name === "Amanda" ? "btn-amanda" : "btn-giovanna");
-    btn.innerHTML = playerBtnHTML(name);
+    btn.textContent = "Eu sou " + name + (me === name ? " ✓" : "");
     btn.classList.toggle("selected", me === name);
   }
+  // pílulas com o progresso de quem está selecionada (ou zeradas, como na foto)
+  const p = me ? store.profiles[me] : { coins: 0, wins: 0, losses: 0, cue: "macaxeira" };
+  const r = rankOf(p.wins);
+  $("pill-coins").innerHTML = '🪙 <b class="pill-coins-value">' + p.coins + (p.coins === 1 ? " moeda" : " moedas") + "</b>";
+  $("pill-rank").textContent = "💎 " + r.name;
+  $("pill-cue").textContent = "Taco " + cueById(p.cue).name;
+  $("pill-record").textContent = p.wins + "V · " + p.losses + "D";
   const ready = !!me && unlocked;
   for (const id of ["btn-create", "btn-join", "btn-train", "btn-shop"]) $(id).disabled = !ready;
-  $("menu-hint").textContent = ready ? "" : me ? "Digite seu PIN para continuar 🔐" : "Toque no seu nome para começar";
+  $("menu-hint").textContent = ready ? "" : me ? "Digite seu PIN para continuar 🔐" : "Toque no seu nome para começar.";
   $("sync-status").textContent = syncMsg;
   $("btn-lock").classList.toggle("hidden", !ready);
+  // dica de controle só no computador; no celular, sem parágrafo de instruções
+  $("menu-device-hint").classList.toggle("hidden", IS_TOUCH);
 }
 function selectPlayer(name) {
   AudioFX.ensure();
@@ -594,7 +597,7 @@ $("btn-shop-back").addEventListener("click", () => { renderMenu(); showScreen("m
 
 function syncMuteButtons() {
   const label = AudioFX.muted ? "🔇" : "🔊";
-  $("btn-mute-menu").textContent = label;
+  $("btn-mute-menu").textContent = label + " Som";
   $("btn-mute-game").textContent = label;
 }
 for (const id of ["btn-mute-menu", "btn-mute-game"]) {
@@ -617,13 +620,14 @@ const BALL_COLORS = { 1: "#f9a825", 2: "#1565c0", 3: "#c62828", 4: "#6a1b9a", 5:
 const groupOf = (n) => n === 0 ? null : n === 8 ? "eight" : n < 8 ? "solids" : "stripes";
 
 function rackBalls() {
-  const balls = [{ n: 0, x: PX0 + (PX1 - PX0) * 0.25, y: TH / 2, vx: 0, vy: 0, pocketed: false, roll: 0, rollDir: 0 }];
+  const balls = [{ n: 0, x: PX0 + (PX1 - PX0) * 0.25, y: TH / 2, vx: 0, vy: 0, pocketed: false, q: initialBallOrientation(0), visualSpin: null }];
   const order = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
   const apexX = PX0 + (PX1 - PX0) * 0.72, cy = TH / 2, dx = BALL_R * 1.74, dy = BALL_R * 2.02;
   let i = 0;
   for (let col = 0; col < 5; col++) {
     for (let row = 0; row <= col; row++) {
-      balls.push({ n: order[i++], x: apexX + col * dx, y: cy + (row - col / 2) * dy, vx: 0, vy: 0, pocketed: false, roll: 0, rollDir: 0 });
+      const n = order[i++];
+      balls.push({ n, x: apexX + col * dx, y: cy + (row - col / 2) * dy, vx: 0, vy: 0, pocketed: false, q: initialBallOrientation(n), visualSpin: null });
     }
   }
   return balls;
@@ -688,37 +692,244 @@ tableSprite.width = TW; tableSprite.height = TH;
   }
 })();
 
+/* ---------------- Bolas 3D: rolamento real ----------------
+   Cada bola guarda sua orientação num quaternion (b.q). A cada passo da
+   física a orientação gira em torno do eixo horizontal perpendicular à
+   velocidade, com velocidade angular = velocidade / raio (rolar sem
+   deslizar). A textura da bola (cor, listra, círculo do número, pontinhos
+   da branca) é pré-renderizada num cubemap; ao desenhar, cada pixel do
+   sprite é mapeado de volta pra superfície da esfera já girada, então as
+   marcações atravessam a face visível, encolhem na borda (foreshortening)
+   e somem por trás — nada de girar em 2D nem deslizar.
+   Eixos: x = direita da tela, y = baixo da tela, z = em direção a quem vê
+   (vista de cima da mesa). Quaternion no formato [w, x, y, z]. */
+/* BALL3D-BEGIN (matemática pura, testável em Node) */
+function quatMul(a, b) { // aplica b primeiro, depois a (referencial do mundo)
+  return [
+    a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+    a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+    a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+    a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+  ];
+}
+function quatAxisAngle(ax, ay, az, ang) {
+  const s = Math.sin(ang / 2);
+  return [Math.cos(ang / 2), ax * s, ay * s, az * s];
+}
+function quatRotateVec(q, v) {
+  const [w, x, y, z] = q;
+  const ix = w * v[0] + y * v[2] - z * v[1];
+  const iy = w * v[1] + z * v[0] - x * v[2];
+  const iz = w * v[2] + x * v[1] - y * v[0];
+  const iw = -x * v[0] - y * v[1] - z * v[2];
+  return [
+    ix * w + iw * -x + iy * -z - iz * -y,
+    iy * w + iw * -y + iz * -x - ix * -z,
+    iz * w + iw * -z + ix * -y - iy * -x,
+  ];
+}
+function initialBallOrientation(n) {
+  if (n === 0) return quatAxisAngle(0.3, 1, 0.15, 0.5);
+  // orientação inicial variada e determinística por número da bola
+  const a = Math.sin(n * 127.1) * 43758.5453, b = Math.sin(n * 311.7) * 12543.123;
+  let ax = (a - Math.floor(a)) * 2 - 1, ay = (b - Math.floor(b)) * 2 - 1, az = 0.45;
+  const l = Math.hypot(ax, ay, az) || 1;
+  return quatAxisAngle(ax / l, ay / l, az / l, ((a * 7) % 1 + 1) % 1 * Math.PI * 1.6);
+}
+/* Gira a orientação da bola conforme a velocidade (rolar sem deslizar:
+   ω = (-vy, vx, 0) / raio) + giro extra visual da branca (follow/draw/
+   lateral, em b.visualSpin, rad/s), que decai com o atrito do pano. */
+function updateBallOrientation(b, h) {
+  let wx = -b.vy / BALL_R, wy = b.vx / BALL_R, wz = 0;
+  if (b.visualSpin) {
+    wx += b.visualSpin.x; wy += b.visualSpin.y; wz += b.visualSpin.z;
+    const decay = Math.exp(-1.55 * h);
+    b.visualSpin.x *= decay; b.visualSpin.y *= decay; b.visualSpin.z *= decay;
+    if (Math.hypot(b.visualSpin.x, b.visualSpin.y, b.visualSpin.z) < 0.06) b.visualSpin = null;
+  }
+  const w = Math.hypot(wx, wy, wz);
+  if (w < 1e-9) return;
+  const dq = quatAxisAngle(wx / w, wy / w, wz / w, w * h);
+  const q = quatMul(dq, b.q);
+  const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  b.q = [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+}
+const _hexCache = {};
+function hexRgb(hex) {
+  if (!_hexCache[hex]) _hexCache[hex] = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+  return _hexCache[hex];
+}
+const _smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const _mix = (c1, c2, t) => [c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t];
+const CUE_DOTS = [
+  { d: [0, 0, 1], c: [216, 27, 96] }, { d: [0, 0, -1], c: [216, 27, 96] },
+  { d: [1, 0, 0], c: [21, 101, 192] }, { d: [-1, 0, 0], c: [21, 101, 192] },
+  { d: [0, -1, 0], c: [216, 27, 96] }, { d: [0, 1, 0], c: [21, 101, 192] },
+];
+/* Cor da superfície da bola n no ponto unitário (px,py,pz) do corpo dela. */
+function ballColorAt(n, px, py, pz) {
+  const WHITE = [253, 253, 248];
+  if (n === 0) {
+    let col = WHITE;
+    for (const dot of CUE_DOTS) {
+      const d = px * dot.d[0] + py * dot.d[1] + pz * dot.d[2];
+      const t = _smooth(0.981, 0.9905, d);
+      if (t > 0) col = _mix(col, dot.c, t);
+    }
+    return col;
+  }
+  const col = hexRgb(BALL_COLORS[n]);
+  let base;
+  if (n > 8) base = _mix(col, WHITE, _smooth(0.535, 0.575, Math.abs(py))); // listra equatorial
+  else base = col;
+  // círculo branco do número dos dois lados (±z do corpo)
+  return _mix(base, WHITE, _smooth(0.822, 0.848, Math.abs(pz)));
+}
+/* Cubemap: face 0=+z 1=-z 2=+x 3=-x 4=+y 5=-y; u,v em [-1,1]. */
+function cubeFaceUV(px, py, pz) {
+  const ax = Math.abs(px), ay = Math.abs(py), az = Math.abs(pz);
+  if (az >= ax && az >= ay) return pz >= 0 ? [0, px / pz, py / pz] : [1, px / pz, -py / pz];
+  if (ax >= ay) return px >= 0 ? [2, -pz / px, py / px] : [3, -pz / px, -py / px];
+  return py >= 0 ? [4, px / py, pz / py] : [5, -px / py, pz / py];
+}
+function cubeFaceDir(face, u, v) {
+  let x, y, z;
+  if (face === 0) { x = u; y = v; z = 1; }
+  else if (face === 1) { x = -u; y = v; z = -1; }
+  else if (face === 2) { x = 1; y = v; z = -u; }
+  else if (face === 3) { x = -1; y = v; z = u; }
+  else if (face === 4) { x = u; y = 1; z = v; }
+  else { x = u; y = -1; z = -v; }
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+/* BALL3D-END */
+
+/* Texturas pré-renderizadas uma vez por bola (cubemap 6×128²). */
+const BALL_TEX = 128;
+const _ballTextures = {};
+function ballTexture(n) {
+  if (_ballTextures[n]) return _ballTextures[n];
+  const faces = [];
+  for (let f = 0; f < 6; f++) {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = BALL_TEX;
+    const c = cv.getContext("2d");
+    const img = c.createImageData(BALL_TEX, BALL_TEX);
+    const data = img.data;
+    for (let ty = 0; ty < BALL_TEX; ty++) {
+      const v = (ty + 0.5) / (BALL_TEX / 2) - 1;
+      for (let tx = 0; tx < BALL_TEX; tx++) {
+        const u = (tx + 0.5) / (BALL_TEX / 2) - 1;
+        const d = cubeFaceDir(f, u, v);
+        const col = ballColorAt(n, d[0], d[1], d[2]);
+        const i = (ty * BALL_TEX + tx) * 4;
+        data[i] = col[0]; data[i + 1] = col[1]; data[i + 2] = col[2]; data[i + 3] = 255;
+      }
+    }
+    c.putImageData(img, 0, 0);
+    if (n > 0 && (f === 0 || f === 1)) {
+      // número desenhado na face do círculo (±z): gira junto com a esfera
+      c.fillStyle = "#212121";
+      c.font = "700 " + (n > 9 ? 40 : 48) + "px Arial, sans-serif";
+      c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(String(n), BALL_TEX / 2, BALL_TEX / 2 + 2);
+    }
+    faces.push(c.getImageData(0, 0, BALL_TEX, BALL_TEX).data);
+  }
+  _ballTextures[n] = faces;
+  return faces;
+}
+
+/* Geometria do sprite pré-calculada: normal, luz fixa e alpha da borda
+   por pixel. Sprite de 52px (2× o diâmetro lógico) desenhado reduzido —
+   nítido no celular sem custo de per-pixel em resolução cheia. */
+const BALL_SPR = 52;
+const _sprGeo = (() => {
+  const half = BALL_SPR / 2;
+  const L = [-0.42, -0.52, 0.74], ll = Math.hypot(L[0], L[1], L[2]);
+  const lx = L[0] / ll, ly = L[1] / ll, lz = L[2] / ll;
+  let hx = lx, hy = ly, hz = lz + 1;
+  const hl = Math.hypot(hx, hy, hz); hx /= hl; hy /= hl; hz /= hl;
+  const idx = [], nxA = [], nyA = [], nzA = [], shA = [], spA = [], alA = [];
+  for (let y = 0; y < BALL_SPR; y++) {
+    for (let x = 0; x < BALL_SPR; x++) {
+      const nx = (x + 0.5) / half - 1, ny = (y + 0.5) / half - 1;
+      const r2 = nx * nx + ny * ny;
+      if (r2 > 1.08) continue;
+      const nz = Math.sqrt(Math.max(0, 1 - r2));
+      const diff = Math.max(0, nx * lx + ny * ly + nz * lz);
+      idx.push((y * BALL_SPR + x) * 4);
+      nxA.push(nx); nyA.push(ny); nzA.push(nz);
+      shA.push(0.6 + 0.52 * diff);
+      spA.push(Math.pow(Math.max(0, nx * hx + ny * hy + nz * hz), 70) * 95);
+      alA.push(Math.round(clamp((1 - Math.sqrt(r2)) * half + 0.5, 0, 1) * 255));
+    }
+  }
+  return {
+    n: idx.length,
+    idx: new Uint32Array(idx),
+    nx: new Float32Array(nxA), ny: new Float32Array(nyA), nz: new Float32Array(nzA),
+    shade: new Float32Array(shA), spec: new Float32Array(spA), alpha: new Uint8Array(alA),
+  };
+})();
+
+/* Re-renderiza o sprite só quando a orientação mudou de verdade;
+   bola parada reaproveita o sprite (60fps folgado, sem piscar).
+   Loop quente sem alocação: geometria em arrays tipados e seleção
+   de face do cubemap inline. */
+function renderBallSprite(b) {
+  if (!b.sprite) {
+    b.sprite = document.createElement("canvas");
+    b.sprite.width = b.sprite.height = BALL_SPR;
+    b.spriteCtx = b.sprite.getContext("2d");
+    b.spriteImg = b.spriteCtx.createImageData(BALL_SPR, BALL_SPR);
+    b.spriteQ = null;
+  }
+  const q = b.q;
+  if (b.spriteQ) {
+    const dot = Math.abs(q[0] * b.spriteQ[0] + q[1] * b.spriteQ[1] + q[2] * b.spriteQ[2] + q[3] * b.spriteQ[3]);
+    if (dot > 0.99995) return; // girou menos de ~0,6°: sprite atual serve
+  }
+  const faces = ballTexture(b.n);
+  const [w, x, y, z] = q;
+  // matriz de rotação da orientação; o ponto do corpo é Rᵀ · normal da tela
+  const r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - w * z), r02 = 2 * (x * z + w * y);
+  const r10 = 2 * (x * y + w * z), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - w * x);
+  const r20 = 2 * (x * z - w * y), r21 = 2 * (y * z + w * x), r22 = 1 - 2 * (x * x + y * y);
+  const data = b.spriteImg.data;
+  const G = _sprGeo, IDX = G.idx, NX = G.nx, NY = G.ny, NZ = G.nz, SH = G.shade, SP = G.spec, AL = G.alpha;
+  for (let k = 0; k < G.n; k++) {
+    const nx = NX[k], ny = NY[k], nz = NZ[k];
+    const px = r00 * nx + r10 * ny + r20 * nz;
+    const py = r01 * nx + r11 * ny + r21 * nz;
+    const pz = r02 * nx + r12 * ny + r22 * nz;
+    const ax = px < 0 ? -px : px, ay = py < 0 ? -py : py, az = pz < 0 ? -pz : pz;
+    let face, u, v;
+    if (az >= ax && az >= ay) { if (pz >= 0) { face = 0; u = px / pz; v = py / pz; } else { face = 1; u = px / pz; v = -py / pz; } }
+    else if (ax >= ay) { if (px >= 0) { face = 2; u = -pz / px; v = py / px; } else { face = 3; u = -pz / px; v = -py / px; } }
+    else { if (py >= 0) { face = 4; u = px / py; v = pz / py; } else { face = 5; u = -px / py; v = pz / py; } }
+    let tx = ((u + 1) * 64) | 0, ty = ((v + 1) * 64) | 0;
+    if (tx < 0) tx = 0; else if (tx > 127) tx = 127;
+    if (ty < 0) ty = 0; else if (ty > 127) ty = 127;
+    const src = faces[face], si = (ty * 128 + tx) * 4, di = IDX[k];
+    const sh = SH[k], sp = SP[k];
+    data[di] = src[si] * sh + sp;
+    data[di + 1] = src[si + 1] * sh + sp;
+    data[di + 2] = src[si + 2] * sh + sp;
+    data[di + 3] = AL[k];
+  }
+  b.spriteCtx.putImageData(b.spriteImg, 0, 0);
+  b.spriteQ = [q[0], q[1], q[2], q[3]];
+}
+
 function drawBall(c, b) {
   const r = BALL_R;
-  c.save();
-  c.translate(b.x, b.y);
-  // sombra
+  // sombra no pano
   c.fillStyle = "rgba(0,0,0,.32)";
-  c.beginPath(); c.ellipse(2.5, 3.5, r * 0.96, r * 0.9, 0, 0, 7); c.fill();
-  c.beginPath(); c.arc(0, 0, r, 0, 7); c.clip();
-  if (b.n === 0) {
-    c.fillStyle = "#fdfdf8"; c.fillRect(-r, -r, r * 2, r * 2);
-    c.fillStyle = "#d81b60";
-    const ox = Math.cos(b.roll) * r * 0.55, oy = Math.sin(b.roll) * r * 0.3;
-    c.beginPath(); c.arc(ox, oy, 2.4, 0, 7); c.fill();
-    c.beginPath(); c.arc(-ox, -oy, 2.4, 0, 7); c.fill();
-  } else {
-    const col = BALL_COLORS[b.n], striped = b.n > 8;
-    c.fillStyle = striped ? "#fdfdf8" : col; c.fillRect(-r, -r, r * 2, r * 2);
-    c.save(); c.rotate(b.rollDir);
-    if (striped) { c.fillStyle = col; c.fillRect(-r, -r * 0.58, r * 2, r * 1.16); }
-    c.restore();
-    const ox = Math.cos(b.roll) * r * 0.42, oy = Math.sin(b.roll) * r * 0.22;
-    c.fillStyle = "#fff"; c.beginPath(); c.arc(ox, oy, r * 0.52, 0, 7); c.fill();
-    c.fillStyle = "#212121"; c.font = "bold " + Math.round(r * 0.72) + "px Arial";
-    c.textAlign = "center"; c.textBaseline = "middle";
-    c.fillText(String(b.n), ox, oy + 0.5);
-  }
-  const g = c.createRadialGradient(-r * 0.38, -r * 0.42, r * 0.1, 0, 0, r * 1.25);
-  g.addColorStop(0, "rgba(255,255,255,.75)"); g.addColorStop(0.35, "rgba(255,255,255,0)");
-  g.addColorStop(1, "rgba(0,0,0,.34)");
-  c.fillStyle = g; c.fillRect(-r, -r, r * 2, r * 2);
-  c.restore();
+  c.beginPath(); c.ellipse(b.x + 2.5, b.y + 3.5, r * 0.96, r * 0.9, 0, 0, 7); c.fill();
+  renderBallSprite(b);
+  c.drawImage(b.sprite, b.x - r, b.y - r, r * 2, r * 2);
 }
 
 /* Física determinística em passo fixo (replay igual nos dois aparelhos). */
@@ -740,8 +951,9 @@ function stepPhysics(balls, dt, events) {
         if (ns < PHYS.stop && !(b.spin && (b.spin.fx || b.spin.fy))) { b.vx = 0; b.vy = 0; }
         else { b.vx *= ns / sp; b.vy *= ns / sp; }
         b.x += b.vx * h; b.y += b.vy * h;
-        b.roll += (Math.hypot(b.vx, b.vy) * h) / BALL_R;
-        if (Math.hypot(b.vx, b.vy) > 1) b.rollDir = Math.atan2(b.vy, b.vx);
+        updateBallOrientation(b, h); // gira a esfera conforme a velocidade
+      } else if (b.visualSpin) {
+        updateBallOrientation(b, h); // branca ainda girando no lugar (efeito)
       }
       // caçapas: só cai se entrar de verdade
       for (const p of POCKETS) {
@@ -859,7 +1071,7 @@ function applyState(s) {
   for (const b of G.balls) {
     const sb = byN[b.n];
     if (sb) { b.x = sb.x; b.y = sb.y; b.pocketed = !!sb.p; }
-    b.vx = 0; b.vy = 0; b.spin = null; b.pendingSpin = null; b.sideSpin = 0;
+    b.vx = 0; b.vy = 0; b.spin = null; b.pendingSpin = null; b.sideSpin = 0; b.visualSpin = null;
   }
   G.current = s.current; G.groups = s.groups; G.ballInHand = !!s.ballInHand;
   G.winner = s.winner; G.session = s.session; G.breaker = s.breaker;
@@ -1014,6 +1226,14 @@ function shoot(angle, power, spin, shooterIdx) {
   const efeito = (0.5 + cue.stats[2] / 100) * 620;
   cb.pendingSpin = { fx: Math.cos(angle) * spin.y * efeito, fy: Math.sin(angle) * spin.y * efeito };
   cb.sideSpin = spin.x;
+  // giro visual da branca: follow (+) acelera o rolamento, draw (−) faz as
+  // marcações girarem pra trás mesmo andando pra frente, lateral gira no eixo vertical
+  const baseSpin = speed / BALL_R;
+  cb.visualSpin = {
+    x: -Math.sin(angle) * spin.y * baseSpin * 0.85,
+    y: Math.cos(angle) * spin.y * baseSpin * 0.85,
+    z: spin.x * baseSpin * 0.5,
+  };
   G.shotInfo = { shooter: shooterIdx, firstContact: null, railAfter: false, pocketed: [] };
   G.phase = "rolling";
   G.power = 0; G.pull = 0; updatePowerUI();
