@@ -946,41 +946,51 @@ function drawBall(c, b) {
    da mesma simulação/replay nos dois aparelhos, então dispara igual. */
 /* POCKET-ANIM-BEGIN (matemática pura, testável em Node) */
 function pocketFallDuration(speed) {
-  // rápida cai rápido (com toc), lenta rola pra dentro e desce suave
-  return clamp(0.55 - speed / 4000, 0.3, 0.52);
+  // LONGA e inconfundível (a versão de 0,3–0,5s passava despercebida e
+  // parecia que a bola simplesmente sumia): lenta ~0,92s, rápida ~0,68s.
+  return clamp(0.95 - speed / 5000, 0.68, 0.92);
 }
 function pocketFallState(a, now) {
   const elapsed = now - a.start;
   const t = elapsed >= a.dur - 0.001 ? 1 : clamp(elapsed / a.dur, 0, 1);
-  // direção de entrada (da posição inicial pro centro da caçapa)
-  const backX = a.px + a.dirX * a.pr * 0.2, backY = a.py + a.dirY * a.pr * 0.2;
-  const restX = a.px + a.dirX * a.pr * 0.05, restY = a.py + a.dirY * a.pr * 0.05;
-  let x, y;
-  if (t < 0.55) {
-    const k = 1 - Math.pow(1 - t / 0.55, 2); // desacelera chegando no fundo
-    x = a.sx + (backX - a.sx) * k;
-    y = a.sy + (backY - a.sy) * k;
+  // Três fases bem visíveis:
+  //  1) 0–38%: a bola ROLA até o centro da caçapa em tamanho cheio,
+  //     sem escurecer e sem recorte — impossível não ver.
+  //  2) 38–82%: AFUNDA: encolhe um pouco, escurece de leve e a boca da
+  //     caçapa recorta progressivamente (desce abaixo do pano).
+  //  3) 82–100%: assenta no fundo com repiquezinho; fade só no finalzinho.
+  const centerX = a.px + a.dirX * a.pr * 0.08, centerY = a.py + a.dirY * a.pr * 0.08;
+  const backX = a.px + a.dirX * a.pr * 0.3, backY = a.py + a.dirY * a.pr * 0.3;
+  let x, y, depth;
+  if (t < 0.38) {
+    const k = 1 - Math.pow(1 - t / 0.38, 2); // desacelera chegando no centro
+    x = a.sx + (centerX - a.sx) * k;
+    y = a.sy + (centerY - a.sy) * k;
+    depth = 0;
+  } else if (t < 0.82) {
+    const k = (t - 0.38) / 0.44;
+    const ease = k * k * (3 - 2 * k); // smoothstep: desce e assenta
+    x = centerX + (backX - centerX) * ease;
+    y = centerY + (backY - centerY) * ease;
+    depth = ease;
   } else {
-    // assenta no copo com um repiquezinho amortecido
-    const k = (t - 0.55) / 0.45;
-    const bounce = Math.sin(k * Math.PI * 2.2) * (1 - k) * 0.16;
-    x = backX + (restX - backX) * k + a.dirX * bounce * a.pr * 0.4;
-    y = backY + (restY - backY) * k + a.dirY * bounce * a.pr * 0.4;
+    const k = (t - 0.82) / 0.18;
+    const bounce = Math.sin(k * Math.PI * 2) * (1 - k) * 0.1;
+    x = backX - a.dirX * bounce * a.pr * 0.35;
+    y = backY - a.dirY * bounce * a.pr * 0.35;
+    depth = 1 - Math.sin(k * Math.PI) * 0.05 * (1 - k); // repique no fundo
   }
-  // profundidade: começa a descer logo depois de entrar e acelera
-  // (gravidade), com um leve repique ao assentar no fundo
-  let depth = Math.pow(clamp((t - 0.1) / 0.9, 0, 1), 1.55);
-  if (t > 0.78) depth -= Math.sin((t - 0.78) / 0.22 * Math.PI) * 0.05 * (1 - t);
   depth = clamp(depth, 0, 1);
   return {
     done: elapsed >= a.dur - 0.001,
     t,
     x, y,
     depth,
-    scale: 1 - 0.4 * depth,                       // afunda: parece mais longe/fundo
-    darkness: 0.72 * depth,                       // sombra do buraco engolindo
-    alpha: t < 0.82 ? 1 : clamp(1 - (t - 0.82) / 0.18, 0, 1), // só some já dentro
-    clipR: (a.pr + BALL_R * 0.95) + ((a.pr - 2.5) - (a.pr + BALL_R * 0.95)) * depth,
+    scale: 1 - 0.28 * depth,                      // afunda sem virar um pontinho
+    darkness: 0.45 * depth,                       // sombra leve, bola continua visível
+    alpha: t < 0.9 ? 1 : clamp(1 - (t - 0.9) / 0.1, 0, 1), // só some já dentro
+    // recorte só começa na fase de afundar; antes a bola aparece inteira
+    clipR: (a.pr + BALL_R) + ((a.pr - 1) - (a.pr + BALL_R)) * depth,
   };
 }
 /* POCKET-ANIM-END */
@@ -998,7 +1008,7 @@ function spawnPocketAnim(ev, now) {
     n: ev.n, sx: ev.x, sy: ev.y, px: p.x, py: p.y, pr: p.r,
     dirX, dirY, speed: ev.speed, dur, start: now,
     // som no momento da queda: rápida bate logo, lenta desce e depois toca
-    soundAt: now + dur * (ev.speed > 700 ? 0.2 : 0.42),
+    soundAt: now + dur * 0.45, // toc quando começa a afundar de verdade
     soundPlayed: false,
     // cópia visual da bola (orientação continua girando na queda, sem
     // depender do objeto da física — a branca pode voltar pra bola na mão)
@@ -1007,6 +1017,7 @@ function spawnPocketAnim(ev, now) {
   };
   anim.state = pocketFallState(anim, now); // já desenha neste quadro, sem sumir
   pocketAnims.push(anim);
+  startLoop(); // garante quadros pintando até a queda terminar
 }
 function updatePocketAnims(now, dt) {
   for (let i = pocketAnims.length - 1; i >= 0; i--) {
@@ -1032,9 +1043,6 @@ function drawPocketAnims(c) {
     c.save();
     // recorte progressivo pela boca da caçapa: a borda vai engolindo a bola
     c.beginPath(); c.arc(a.px, a.py, st.clipR, 0, 7); c.clip();
-    // sombra funda no copo, sob a bola que desce
-    c.fillStyle = "rgba(0,0,0," + (0.25 + 0.45 * st.depth).toFixed(3) + ")";
-    c.beginPath(); c.ellipse(a.px, a.py + a.pr * 0.18, a.pr * 0.82, a.pr * 0.72, 0, 0, 7); c.fill();
     c.globalAlpha = st.alpha;
     renderBallSprite(a.ghost);
     c.drawImage(a.ghost.sprite, st.x - r, st.y - r, r * 2, r * 2);
@@ -1046,8 +1054,8 @@ function drawPocketAnims(c) {
     c.restore();
     // aro dourado por cima: a bola passa por baixo da borda
     c.save();
-    c.globalAlpha = 0.9;
-    c.strokeStyle = "#c9a227"; c.lineWidth = 3;
+    c.globalAlpha = 0.55;
+    c.strokeStyle = "#c9a227"; c.lineWidth = 2;
     c.beginPath(); c.arc(a.px, a.py, a.pr - 1, 0, 7); c.stroke();
     // sombra interna na parede do fundo do copo
     const g = c.createRadialGradient(a.px, a.py, a.pr * 0.45, a.px, a.py, a.pr);
@@ -1394,7 +1402,7 @@ function animate(ts) {
           AudioFX.cushion(ev.strength / 900);
           if (G.shotInfo && G.shotInfo.firstContact) G.shotInfo.railAfter = true;
         } else if (ev.type === "pocket") {
-          spawnPocketAnim(ev, performance.now() / 1000); // som toca no momento da queda
+          spawnPocketAnim(ev, ts / 1000); // mesmo relógio do updatePocketAnims
           if (G.shotInfo) G.shotInfo.pocketed.push(ev.n);
         }
       }
@@ -1438,7 +1446,6 @@ function aimAssist() {
 }
 function draw() {
   CTX.drawImage(tableSprite, 0, 0);
-  drawPocketAnims(CTX); // bolas caindo ficam sob as bolas vivas da mesa
   const showAim = (G.phase === "aiming") && (G.current === G.local || (G.mode === "train" && G.players[G.current].isAI));
   if (showAim && !G.placing) {
     const a = aimAssist();
@@ -1467,6 +1474,7 @@ function draw() {
   for (const b of G.balls) if (!b.pocketed && b.n !== 0) drawBall(CTX, b);
   const cb = cueBall();
   if (cb && !cb.pocketed) drawBall(CTX, cb);
+  drawPocketAnims(CTX); // queda POR CIMA de tudo: nada pode esconder a bola caindo
   if (G.placing && cb) {
     CTX.save();
     CTX.strokeStyle = "rgba(255,235,59,.95)"; CTX.lineWidth = 2.4; CTX.setLineDash([5, 5]);
