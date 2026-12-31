@@ -4,7 +4,11 @@
    Firestore + PIN de 4 dígitos) com espelho local em localStorage. */
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-const IS_TOUCH = (window.matchMedia && matchMedia("(pointer: coarse)").matches) || "ontouchstart" in window;
+// Aparelho touch de verdade = ponteiro primário "coarse" (celular/tablet).
+// NÃO usar "ontouchstart": notebook com tela touch tem mouse como ponteiro
+// primário e deve usar os controles de computador. Além disso, cada evento
+// decide pelo pointerType (mouse = puxar o taco; touch = mirar/barra).
+const IS_TOUCH = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 
 /* ---------------- Perfis, ranking, tacos ---------------- */
 const PLAYERS = ["Amanda", "Giovanna"];
@@ -1389,31 +1393,47 @@ function confirmPlacement() {
 let dragMode = null; // "aim" | "power" | "pull" | "place" | "spin"
 let dragStart = null;
 
+// Força da puxada no computador, a partir do DESLOCAMENTO do mouse desde o
+// clique (não da posição absoluta): clicar em qualquer lugar da tela e
+// arrastar para trás (contra a mira) ou para baixo carrega a tacada.
+// Arrastar de volta até perto do ponto inicial zera a força (cancelar).
+function pullPower(start, pt, aim) {
+  const dx = pt.x - start.x, dy = pt.y - start.y;
+  const back = -(dx * Math.cos(aim) + dy * Math.sin(aim)); // contra a mira
+  const dist = Math.max(back, dy); // puxar pra trás OU arrastar pra baixo
+  return clamp((dist - 6) / 234, 0, 1); // ~240px de arrasto = força máxima
+}
+
 stage.addEventListener("pointerdown", (e) => {
   AudioFX.ensure();
   if ($("screen-game").classList.contains("hidden")) return;
   if (e.target.closest("button, input, #overlay, #emoji-row")) return;
+  const touch = e.pointerType === "touch";
   if (e.target.closest("#spin-ball")) { dragMode = "spin"; setSpinFromEvent(e); return; }
   if (!myTurn()) return;
   const pt = canvasPoint(e.clientX, e.clientY);
   if (G.placing) { dragMode = "place"; placeCueBall(pt); return; }
   if (e.target.closest("#power-bar")) {
-    if (!IS_TOUCH) return;
+    if (!touch && !IS_TOUCH) return;
     dragMode = "power"; setPowerFromEvent(e); return;
   }
-  if (IS_TOUCH) {
+  try { stage.setPointerCapture(e.pointerId); } catch (err) { /* sem captura, segue normal */ }
+  if (touch) {
+    // Celular: tocar/arrastar em qualquer área gira a mira.
     dragMode = "aim"; aimAtPoint(pt);
   } else {
+    // Computador: clicar em QUALQUER lugar e arrastar puxa o taco.
+    // A mira fica travada onde estava (o clique não muda a mira).
     dragMode = "pull";
     dragStart = { pt, aim: G.aim };
-    aimAtPoint(pt);
-    dragStart.aim = G.aim;
+    G.pull = 0; G.power = 0; updatePowerUI();
+    e.preventDefault();
   }
 });
 stage.addEventListener("pointermove", (e) => {
   if ($("screen-game").classList.contains("hidden")) return;
   if (!dragMode) {
-    if (!IS_TOUCH && myTurn() && !G.placing && !e.target.closest("button, #overlay")) {
+    if (e.pointerType !== "touch" && myTurn() && !G.placing && !e.target.closest("button, #overlay")) {
       aimAtPoint(canvasPoint(e.clientX, e.clientY));
     }
     return;
@@ -1424,9 +1444,7 @@ stage.addEventListener("pointermove", (e) => {
   else if (dragMode === "power") setPowerFromEvent(e);
   else if (dragMode === "spin") setSpinFromEvent(e);
   else if (dragMode === "pull" && dragStart) {
-    const cb = cueBall();
-    const back = -((pt.x - cb.x) * Math.cos(dragStart.aim) + (pt.y - cb.y) * Math.sin(dragStart.aim));
-    G.pull = clamp((back - 30) / 260, 0, 1);
+    G.pull = pullPower(dragStart.pt, pt, dragStart.aim);
     G.power = G.pull;
     updatePowerUI();
   }
@@ -1478,13 +1496,13 @@ function updateSpinDot() {
   dot.style.top = (50 - G.spin.y * 38) + "%";
 }
 window.addEventListener("keydown", (e) => {
-  if ($("screen-game").classList.contains("hidden") || !myTurn() || G.placing) return;
+  if ($("screen-game").classList.contains("hidden") || !myTurn() || G.placing || dragMode === "pull") return;
   const step = e.shiftKey ? 0.0012 : 0.006;
   if (e.key === "ArrowLeft") { G.aim -= step; e.preventDefault(); }
   else if (e.key === "ArrowRight") { G.aim += step; e.preventDefault(); }
 });
 stage.addEventListener("wheel", (e) => {
-  if ($("screen-game").classList.contains("hidden") || !myTurn() || G.placing) return;
+  if ($("screen-game").classList.contains("hidden") || !myTurn() || G.placing || dragMode === "pull") return;
   G.aim += (e.deltaY > 0 ? 1 : -1) * 0.0035;
   e.preventDefault();
 }, { passive: false });
