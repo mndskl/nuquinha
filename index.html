@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Nuquinha</title>
+<meta name="description" content="8 Ball Pool who? Agora temos a nossa própria nuquinha!">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23d81b60'/%3E%3Ccircle cx='50' cy='50' r='24' fill='white'/%3E%3Ctext x='50' y='62' font-size='34' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%233b1032'%3E8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <!-- MENU -->
+  <section id="screen-menu" class="screen">
+    <div class="menu-card">
+      <h1 class="title">Nuquinha</h1>
+      <p class="subtitle">8 Ball Pool who? Agora temos a nossa própria nuquinha!</p>
+      <div class="player-row">
+        <button id="btn-amanda" class="player-btn" type="button"></button>
+        <button id="btn-giovanna" class="player-btn" type="button"></button>
+      </div>
+      <p id="menu-hint" class="menu-hint">Toque no seu nome para começar</p>
+      <div class="menu-actions">
+        <button id="btn-create" class="btn btn-primary" type="button" disabled>Criar sala para jogar juntinhas</button>
+        <div class="join-row">
+          <input id="join-code" maxlength="6" placeholder="CÓDIGO" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <button id="btn-join" class="btn" type="button" disabled>Entrar na sala</button>
+        </div>
+        <button id="btn-train" class="btn" type="button" disabled>Treinar contra o computador</button>
+        <button id="btn-shop" class="btn" type="button" disabled>Loja de tacos</button>
+      </div>
+      <p id="menu-status" class="status"></p>
+    </div>
+    <button id="btn-mute-menu" class="icon-btn corner" type="button" aria-label="Som">🔊</button>
+  </section>
+
+  <!-- LOJA -->
+  <section id="screen-shop" class="screen hidden">
+    <div class="shop-head">
+      <button id="btn-shop-back" class="btn btn-small" type="button">← Voltar</button>
+      <h2>Loja de tacos</h2>
+      <div id="shop-coins" class="coins"></div>
+    </div>
+    <p id="shop-msg" class="status"></p>
+    <div id="shop-grid"></div>
+  </section>
+
+  <!-- JOGO -->
+  <section id="screen-game" class="screen hidden">
+    <div id="power-wrap" class="hidden">
+      <div id="power-bar"><div id="power-segments"></div><div id="power-indicator"><span class="match-head"></span></div></div>
+      <div id="power-pct">0%</div>
+    </div>
+    <div id="game-main">
+      <div id="game-top">
+        <div id="card-p0" class="player-card"></div>
+        <div id="game-center-info">
+          <div id="turn-banner"></div>
+          <div id="session-score"></div>
+        </div>
+        <div id="card-p1" class="player-card"></div>
+      </div>
+      <div id="canvas-wrap">
+        <canvas id="table" width="960" height="540"></canvas>
+        <div id="emoji-float"></div>
+        <div id="overlay" class="hidden">
+          <div id="overlay-box">
+            <h2 id="overlay-title"></h2>
+            <p id="overlay-text"></p>
+            <div id="overlay-code" class="hidden"></div>
+            <div class="overlay-actions">
+              <button id="btn-overlay-main" class="btn btn-primary" type="button"></button>
+              <button id="btn-overlay-exit" class="btn" type="button">Sair</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="game-bottom">
+        <div id="tray-p0" class="tray"></div>
+        <div id="controls">
+          <div id="spin-wrap" title="Efeito">
+            <div id="spin-ball"><div id="spin-dot"></div></div>
+            <span>efeito</span>
+          </div>
+          <div id="emoji-row">
+            <button type="button" data-emoji="😍">😍</button>
+            <button type="button" data-emoji="😂">😂</button>
+            <button type="button" data-emoji="😱">😱</button>
+            <button type="button" data-emoji="👏">👏</button>
+            <button type="button" data-emoji="💕">💕</button>
+          </div>
+          <button id="btn-mute-game" class="icon-btn" type="button" aria-label="Som">🔊</button>
+          <button id="btn-exit-game" class="btn btn-small" type="button">Sair</button>
+        </div>
+        <div id="tray-p1" class="tray"></div>
+      </div>
+    </div>
+  </section>
+  <div id="toast" class="hidden"></div>
+</div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
