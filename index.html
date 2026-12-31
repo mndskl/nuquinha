@@ -30,8 +30,29 @@
         <button id="btn-shop" class="btn" type="button" disabled>Loja de tacos</button>
       </div>
       <p id="menu-status" class="status"></p>
+      <p id="sync-status" class="sync-status"></p>
+      <button id="btn-lock" class="btn btn-small hidden" type="button">Trocar de jogadora 🔒</button>
     </div>
     <button id="btn-mute-menu" class="icon-btn corner" type="button" aria-label="Som">🔊</button>
+  </section>
+
+
+  <!-- PIN -->
+  <section id="screen-pin" class="screen hidden">
+    <div class="pin-card">
+      <h2 id="pin-title">Oi! 🔐</h2>
+      <p id="pin-text" class="pin-text"></p>
+      <div id="pin-dots" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <input id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="PIN de 4 dígitos">
+      <div class="pin-pad">
+        <button type="button" data-digit="1">1</button><button type="button" data-digit="2">2</button><button type="button" data-digit="3">3</button>
+        <button type="button" data-digit="4">4</button><button type="button" data-digit="5">5</button><button type="button" data-digit="6">6</button>
+        <button type="button" data-digit="7">7</button><button type="button" data-digit="8">8</button><button type="button" data-digit="9">9</button>
+        <button type="button" id="pin-back" aria-label="Apagar">⌫</button><button type="button" data-digit="0">0</button><button type="button" id="pin-ok" aria-label="Confirmar">✓</button>
+      </div>
+      <p id="pin-msg" class="status"></p>
+      <button id="pin-cancel" class="btn btn-small" type="button">Voltar</button>
+    </div>
   </section>
 
   <!-- LOJA -->

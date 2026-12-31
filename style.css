@@ -107,3 +107,25 @@ button{font-family:inherit;cursor:pointer}
   #overlay-box{background:rgba(52,20,52,.97);border-color:#7b2d5e}
   #overlay-text{color:#f3d9e8}
 }
+
+/* ---------- PIN / nuvem ---------- */
+.sync-status{min-height:22px;font-size:16px;font-weight:700;color:#7b4a68;margin:2px 0 8px;text-align:center}
+#screen-pin{display:flex;align-items:center;justify-content:center}
+.pin-card{background:rgba(255,248,252,.95);border:3px solid #f0c3dc;border-radius:34px;padding:24px 54px 20px;width:520px;max-height:700px;text-align:center;box-shadow:0 18px 50px rgba(136,14,79,.28)}
+.pin-card h2{margin:0;font-size:44px;color:#c2185b}
+.pin-text{margin:6px 0 10px;font-size:20px;font-weight:600;color:#6a1b4d;line-height:1.4}
+#pin-dots{display:flex;gap:16px;justify-content:center;margin:8px 0 4px}
+#pin-dots span{width:22px;height:22px;border-radius:50%;border:3px solid #e7b8d4;background:#fff}
+#pin-dots span.on{background:#d81b60;border-color:#ad1457}
+#pin-input{position:absolute;opacity:0;pointer-events:none;width:10px;height:10px}
+.pin-pad{display:grid;grid-template-columns:repeat(3,92px);gap:12px;justify-content:center;margin:14px 0 6px}
+.pin-pad button{height:68px;font-size:30px;font-weight:800;background:#fff5fa;color:#3b1032;border:2px solid #e7b8d4;border-radius:18px;box-shadow:0 3px 0 #e7b8d4}
+.pin-pad button:active{transform:translateY(2px);box-shadow:0 1px 0 #e7b8d4}
+#pin-ok{background:linear-gradient(180deg,#e91e63,#c2185b);color:#fff;border-color:#ad1457}
+@media (prefers-color-scheme:dark){
+  .pin-card{background:rgba(52,20,52,.95);border-color:#7b2d5e;color:#ffe3f1}
+  .pin-text{color:#f8bbd0}
+  .pin-pad button{background:#431a42;color:#ffe3f1;border-color:#7b2d5e;box-shadow:0 3px 0 #7b2d5e}
+  #pin-dots span{background:#2c0f2e}
+  .sync-status{color:#e1a8c8}
+}

@@ -1,6 +1,7 @@
 "use strict";
 /* Nuquinha — versão standalone para GitHub Pages.
-   Multiplayer P2P via PeerJS/WebRTC; progresso salvo no aparelho (localStorage). */
+   Multiplayer P2P via PeerJS/WebRTC; progresso sincronizado na nuvem (Firebase
+   Firestore + PIN de 4 dígitos) com espelho local em localStorage. */
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const IS_TOUCH = (window.matchMedia && matchMedia("(pointer: coarse)").matches) || "ontouchstart" in window;
@@ -41,11 +42,236 @@ try {
   if (raw) store = JSON.parse(raw);
 } catch (e) { /* localStorage indisponível */ }
 for (const name of PLAYERS) {
-  if (!store.profiles[name]) store.profiles[name] = { coins: 0, owned: ["macaxeira"], cue: "macaxeira", wins: 0, losses: 0 };
+  if (!store.profiles[name]) store.profiles[name] = { coins: 0, owned: ["macaxeira"], cue: "macaxeira", wins: 0, losses: 0, atualizadoEm: 0 };
+  if (!store.profiles[name].atualizadoEm) store.profiles[name].atualizadoEm = 0;
 }
 function saveStore() { try { localStorage.setItem(LS_KEY, JSON.stringify(store)); } catch (e) {} }
 let me = PLAYERS.includes(store.last) ? store.last : null;
 const myProfile = () => store.profiles[me];
+
+/* ---------------- Nuvem: Firebase Firestore + PIN ----------------
+   Documento perfis/amanda e perfis/giovanna, campos exatos das regras:
+   pinHash, salt, moedas, tacos, tacoEquipado, vitorias, derrotas, atualizadoEm.
+   Sem internet / sem regras coladas, o jogo continua só com o progresso local. */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCq6l9TeTFZ84ra-iNVJcLmR6l0HULD6QM",
+  authDomain: "nuquinha-84c50.firebaseapp.com",
+  projectId: "nuquinha-84c50",
+  storageBucket: "nuquinha-84c50.firebasestorage.app",
+  messagingSenderId: "651313448727",
+  appId: "1:651313448727:web:a30907799ec416d24f9952",
+};
+const SESSION_KEY = "nuquinha-session-v1";
+let unlocked = false;       // PIN conferido (ou modo local liberado)
+let localOnly = false;      // nuvem indisponível: joga com progresso do aparelho
+let cloudAuth = null;       // { pinHash, salt } do perfil desbloqueado
+let syncMsg = "";
+let syncTimer = null;
+let pinState = null;        // { name, mode: "enter"|"create"|"confirm", doc, firstPin }
+let fbPromise = null;
+
+function loadSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) { return null; }
+}
+function saveSession(name, pinHash, salt) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ name, pinHash, salt })); } catch (e) {}
+}
+function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch (e) {} }
+
+async function hashPin(salt, pin) {
+  const data = new TextEncoder().encode(salt + ":" + pin);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function randomSalt() {
+  const a = new Uint8Array(16);
+  crypto.getRandomValues(a);
+  return Array.from(a).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/* Merge determinístico local x nuvem (jogo offline não se perde):
+   tacos = união; vitórias/derrotas = maior valor; moedas e taco equipado
+   vêm do lado com atualizadoEm mais recente (empate: nuvem). */
+function mergeProgress(local, cloud) {
+  const owned = Array.from(new Set(["macaxeira", ...(local.owned || []), ...(cloud.tacos || [])]))
+    .filter((id) => CUES.some((c) => c.id === id)).slice(0, 10);
+  const localNewer = (local.atualizadoEm || 0) > (cloud.atualizadoEm || 0);
+  let cue = localNewer ? local.cue : cloud.tacoEquipado;
+  if (!owned.includes(cue)) cue = owned.includes(local.cue) ? local.cue : "macaxeira";
+  return {
+    coins: clamp(Math.round(localNewer ? local.coins : cloud.moedas) || 0, 0, 100000),
+    owned, cue,
+    wins: Math.max(local.wins || 0, cloud.vitorias || 0),
+    losses: Math.max(local.losses || 0, cloud.derrotas || 0),
+    atualizadoEm: Math.max(local.atualizadoEm || 0, cloud.atualizadoEm || 0),
+  };
+}
+function cloudDocFromProfile() {
+  const p = myProfile();
+  return {
+    pinHash: cloudAuth.pinHash, salt: cloudAuth.salt,
+    moedas: clamp(Math.round(p.coins) || 0, 0, 100000),
+    tacos: p.owned.slice(0, 10), tacoEquipado: p.cue,
+    vitorias: p.wins | 0, derrotas: p.losses | 0,
+    atualizadoEm: p.atualizadoEm || Date.now(),
+  };
+}
+function loadFirebase() {
+  if (!fbPromise) {
+    fbPromise = (async () => {
+      const appMod = await import("https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js");
+      const fs = await import("https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js");
+      const app = appMod.initializeApp(FIREBASE_CONFIG);
+      return { db: fs.getFirestore(app), fs };
+    })().catch((e) => { fbPromise = null; throw e; });
+  }
+  return fbPromise;
+}
+async function fetchCloudProfile(name) {
+  const { db, fs } = await loadFirebase();
+  const snap = await fs.getDoc(fs.doc(db, "perfis", name.toLowerCase()));
+  return snap.exists() ? snap.data() : null;
+}
+async function pushCloudNow() {
+  if (!cloudAuth || localOnly || !me) return;
+  const { db, fs } = await loadFirebase();
+  await fs.setDoc(fs.doc(db, "perfis", me.toLowerCase()), cloudDocFromProfile());
+}
+function setSyncMsg(msg) { syncMsg = msg; const el = $("sync-status"); if (el) el.textContent = msg; }
+function cloudErrorMsg(e) {
+  return e && e.code === "permission-denied"
+    ? "A sincronização na nuvem ainda não está ativa — jogando com o progresso deste aparelho 💕"
+    : "Sem conexão com a nuvem agora — progresso salvo neste aparelho, sincroniza depois 💕";
+}
+function scheduleCloudSync() {
+  if (!cloudAuth || localOnly) return;
+  setSyncMsg("Salvando na nuvem… ☁️");
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    try { await pushCloudNow(); setSyncMsg("Progresso salvo na nuvem ☁️"); }
+    catch (e) { setSyncMsg(cloudErrorMsg(e)); }
+  }, 800);
+}
+/* Toda mudança de progresso passa por aqui: salva local na hora e sincroniza. */
+function progressChanged() {
+  myProfile().atualizadoEm = Date.now();
+  saveStore();
+  scheduleCloudSync();
+}
+function finishUnlock(name, msg) {
+  unlocked = true;
+  setSyncMsg(msg);
+  renderMenu();
+  showScreen("menu");
+}
+function localOnlyUnlock(e) {
+  localOnly = true; cloudAuth = null;
+  finishUnlock(me, cloudErrorMsg(e));
+}
+async function applyCloudAndUnlock(name, cloudData, pinHash, salt) {
+  cloudAuth = { pinHash, salt };
+  localOnly = false;
+  const merged = mergeProgress(store.profiles[name], cloudData);
+  store.profiles[name] = merged;
+  saveStore();
+  saveSession(name, pinHash, salt);
+  finishUnlock(name, "Progresso salvo na nuvem ☁️");
+  // Se o merge trouxe algo do aparelho, sobe o resultado pra nuvem.
+  const docNow = cloudDocFromProfile();
+  if (JSON.stringify(docNow) !== JSON.stringify({ ...cloudData })) {
+    try { await pushCloudNow(); } catch (e) { setSyncMsg(cloudErrorMsg(e)); }
+  }
+}
+async function beginUnlock(name) {
+  unlocked = false; localOnly = false; cloudAuth = null;
+  setSyncMsg("Conferindo seu progresso na nuvem… ☁️");
+  renderMenu();
+  let cloudData;
+  try {
+    cloudData = await fetchCloudProfile(name);
+  } catch (e) {
+    if (me === name) localOnlyUnlock(e);
+    return;
+  }
+  if (me !== name) return;
+  const session = loadSession();
+  if (cloudData && session && session.name === name && session.pinHash === cloudData.pinHash) {
+    await applyCloudAndUnlock(name, cloudData, cloudData.pinHash, cloudData.salt);
+    return;
+  }
+  if (session && session.name === name) clearSession();
+  showPin(name, cloudData ? "enter" : "create", cloudData);
+}
+function showPin(name, mode, cloudData) {
+  pinState = { name, mode, doc: cloudData, firstPin: null };
+  $("pin-title").textContent = "Oi, " + name + "! 🔐";
+  $("pin-text").textContent = mode === "create"
+    ? "Crie um PIN de 4 dígitos pra proteger seu progresso na nuvem. Você vai usar ele pra entrar em qualquer celular."
+    : "Digite seu PIN de 4 dígitos pra carregar seu progresso da nuvem.";
+  $("pin-msg").textContent = "";
+  setPinValue("");
+  showScreen("pin");
+  setTimeout(() => $("pin-input").focus(), 60);
+}
+function setPinValue(v) {
+  $("pin-input").value = v;
+  const dots = $("pin-dots").children;
+  for (let i = 0; i < 4; i++) dots[i].classList.toggle("on", i < v.length);
+}
+async function submitPin() {
+  if (!pinState) return;
+  const pin = $("pin-input").value;
+  if (!/^\d{4}$/.test(pin)) { $("pin-msg").textContent = "O PIN tem 4 dígitos, tá? 💕"; return; }
+  const { name, mode, doc } = pinState;
+  if (mode === "create") {
+    pinState = { name, mode: "confirm", doc, firstPin: pin };
+    $("pin-text").textContent = "Digite o PIN de novo pra confirmar 💕";
+    $("pin-msg").textContent = "";
+    setPinValue("");
+    return;
+  }
+  if (mode === "confirm") {
+    if (pin !== pinState.firstPin) {
+      pinState = { name, mode: "create", doc, firstPin: null };
+      $("pin-text").textContent = "Os PINs não bateram. Crie um PIN de 4 dígitos pra proteger seu progresso na nuvem.";
+      $("pin-msg").textContent = "Tenta de novo, moza 💕";
+      setPinValue("");
+      return;
+    }
+    $("pin-msg").textContent = "Criando seu perfil na nuvem… ☁️";
+    try {
+      const salt = randomSalt();
+      const pinHash = await hashPin(salt, pin);
+      cloudAuth = { pinHash, salt };
+      localOnly = false;
+      store.profiles[name].atualizadoEm = Date.now();
+      saveStore();
+      await pushCloudNow(); // semeia a nuvem com o progresso que já existe no aparelho
+      saveSession(name, pinHash, salt);
+      pinState = null;
+      finishUnlock(name, "Progresso salvo na nuvem ☁️");
+    } catch (e) {
+      pinState = null;
+      localOnlyUnlock(e);
+    }
+    return;
+  }
+  // mode === "enter"
+  $("pin-msg").textContent = "Conferindo… ☁️";
+  try {
+    const pinHash = await hashPin(doc.salt, pin);
+    if (pinHash !== doc.pinHash) {
+      $("pin-msg").textContent = "PIN incorreto, moza. Tenta de novo 💕";
+      setPinValue("");
+      return;
+    }
+    pinState = null;
+    await applyCloudAndUnlock(name, doc, doc.pinHash, doc.salt);
+  } catch (e) {
+    $("pin-msg").textContent = "Não consegui conferir agora. Confira a internet e tente de novo 💕";
+    setPinValue("");
+  }
+}
+
 
 /* ---------------- Áudio sintetizado ---------------- */
 const AudioFX = {
@@ -144,7 +370,7 @@ function toast(msg, ms) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), ms || 2600);
 }
 function showScreen(name) {
-  for (const n of ["menu", "shop", "game"]) $("screen-" + n).classList.toggle("hidden", n !== name);
+  for (const n of ["menu", "shop", "game", "pin"]) $("screen-" + n).classList.toggle("hidden", n !== name);
 }
 
 /* ---------------- Desenho dos tacos ---------------- */
@@ -283,14 +509,43 @@ function renderMenu() {
     btn.innerHTML = playerBtnHTML(name);
     btn.classList.toggle("selected", me === name);
   }
-  const ready = !!me;
+  const ready = !!me && unlocked;
   for (const id of ["btn-create", "btn-join", "btn-train", "btn-shop"]) $(id).disabled = !ready;
-  $("menu-hint").textContent = ready ? "" : "Toque no seu nome para começar";
+  $("menu-hint").textContent = ready ? "" : me ? "Digite seu PIN para continuar 🔐" : "Toque no seu nome para começar";
+  $("sync-status").textContent = syncMsg;
+  $("btn-lock").classList.toggle("hidden", !ready);
 }
 function selectPlayer(name) {
-  me = name; store.last = name; saveStore(); renderMenu();
   AudioFX.ensure();
+  if (me === name && unlocked) { renderMenu(); return; }
+  me = name; store.last = name; saveStore();
+  beginUnlock(name);
 }
+$("btn-lock").addEventListener("click", () => {
+  clearSession();
+  unlocked = false; cloudAuth = null; localOnly = false;
+  me = null; store.last = null; saveStore();
+  setSyncMsg("");
+  renderMenu();
+});
+for (const b of document.querySelectorAll(".pin-pad [data-digit]")) {
+  b.addEventListener("click", () => {
+    const v = $("pin-input").value;
+    if (v.length < 4) setPinValue(v + b.dataset.digit);
+    if ($("pin-input").value.length === 4) submitPin();
+  });
+}
+$("pin-back").addEventListener("click", () => setPinValue($("pin-input").value.slice(0, -1)));
+$("pin-ok").addEventListener("click", submitPin);
+$("pin-input").addEventListener("input", (e) => setPinValue(e.target.value.replace(/\D/g, "").slice(0, 4)));
+$("pin-input").addEventListener("keydown", (e) => { if (e.key === "Enter") submitPin(); });
+$("pin-cancel").addEventListener("click", () => {
+  pinState = null;
+  me = null; store.last = null; saveStore();
+  setSyncMsg("");
+  renderMenu();
+  showScreen("menu");
+});
 $("btn-amanda").addEventListener("click", () => selectPlayer("Amanda"));
 $("btn-giovanna").addEventListener("click", () => selectPlayer("Giovanna"));
 
@@ -326,7 +581,7 @@ function renderShop() {
       } else {
         $("shop-msg").textContent = "";
       }
-      prof.cue = cue.id; saveStore(); renderShop(); renderMenu();
+      prof.cue = cue.id; progressChanged(); renderShop(); renderMenu();
     });
     card.appendChild(btn);
     grid.appendChild(card);
@@ -673,12 +928,12 @@ function payWinIfMine() {
   if (G.paidWin || G.winner !== G.local) return;
   G.paidWin = true;
   const p = myProfile();
-  p.coins += 75; p.wins += 1; saveStore(); renderMenu();
+  p.coins += 75; p.wins += 1; progressChanged(); renderMenu();
 }
 function recordLossIfMine() {
   if (G.paidWin || G.winner === null || G.winner === G.local) return;
   G.paidWin = true;
-  myProfile().losses += 1; saveStore(); renderMenu();
+  myProfile().losses += 1; progressChanged(); renderMenu();
 }
 function finishMatch(winner, reason) {
   G.winner = winner;
@@ -1292,6 +1547,7 @@ $("btn-overlay-exit").addEventListener("click", exitToMenu);
 (function init() {
   renderMenu();
   showScreen("menu");
+  if (me) beginUnlock(me);
   const params = new URLSearchParams(location.search);
   const sala = params.get("sala");
   if (sala) {
